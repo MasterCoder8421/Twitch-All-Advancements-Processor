@@ -1,0 +1,6 @@
+.vscode/
+__pycache__
+runs/all/*
+runs/potential/*
+log.txt
+.DS_Store
