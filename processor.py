@@ -1,10 +1,9 @@
 import subprocess
 import numpy as np
 import cv2
-from random import randint
 from match import get_time,load_templates
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor,as_completed
 
 import csv
 import datetime
@@ -13,6 +12,12 @@ import datetime
 def fmt_time(sec):
   return str(datetime.timedelta(seconds=int(sec)))
 
+def format_yt_timestamp(seconds):
+    seconds = max(0, int(seconds))
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    return f"{hours:02d}h{minutes:02d}m{secs:02d}s"
 
 def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
     candidates = [r for r in runs if r["length"] >= min_len]
@@ -36,7 +41,7 @@ def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
         for i, r in enumerate(candidates, 1):
             start_s = int(r["start time"])
             end_s = int(r["end time"])
-            link = f" {video_url}?t={time.strftime('%Hh%Mm%Ss',time.gmtime(start_s))} "
+            link = f" {video_url}?t={format_yt_timestamp(start_s)} "
             writer.writerow([
                 i,
                 link,
@@ -87,7 +92,6 @@ def download_video_and_save_file(URL):
 
 
     frames = 0
-    count=0
     tpls = load_templates()
 
 
@@ -99,22 +103,22 @@ def download_video_and_save_file(URL):
     try:
         stream_time=0
         while True:
-            frames+=1
             raw_frame = p_ff.stdout.read(FRAME_SIZE)
             if len(raw_frame) != FRAME_SIZE:
                 break
+            frames+=1
 
             frame = np.frombuffer(raw_frame, dtype=np.uint8).reshape((HEIGHT, WIDTH, 3))
             
             stream_time = frames/3
             in_game_time = get_time(frame, tpls)
             if (in_game_time is not None):
-                if (last_frame==None):
+                if (last_frame is None):
                     start_time=stream_time
                     diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
                     is_aa = bool(np.dot(diff, diff) < 80**2)
                 elif last_frame > in_game_time+1:
-                    print(f"Run detected. Start time: {time.strftime('%H:%M:%S', time.gmtime(start_time))}, End time: {time.strftime('%H:%M:%S', time.gmtime(stream_time))}, Length: {time.strftime('%H:%M:%S', time.gmtime(stream_time-start_time))}, Is AA: {is_aa}")
+                    print(f"Run detected. Start time: {fmt_time(start_time)}, End time: {fmt_time(stream_time)}, Length: {fmt_time(stream_time-start_time)}, Is AA: {is_aa}")
                     runs.append({"start time":start_time, "end time": stream_time, "length":stream_time-start_time, "is_aa":is_aa})
                     diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
                     is_aa = bool(np.dot(diff, diff) < 80**2)
@@ -122,10 +126,15 @@ def download_video_and_save_file(URL):
                 last_frame = in_game_time
         runs.append({"start time":start_time, "end time": stream_time, "length":stream_time-start_time, "is_aa":is_aa})
     finally:
-        p_ff.stdout.close()
+        if p_ff.stdout is not None:
+            p_ff.stdout.close()
         p_ff.terminate()
-        cv2.destroyAllWindows()
-    print("Time to process stream: "+str(time.strftime('%M:%S', time.gmtime(time.time()-st))))
+        try:
+            p_ff.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p_ff.kill()
+            p_ff.wait()
+    print("Time to process stream: "+str(fmt_time((time.time()-st))))
     print("Number of runs: "+str(len(runs)))
     export_for_sheets(runs, video_url=URL, out_file=f"runs/potential/video-id-{URL[-10:]}-potential.csv")
     export_for_sheets(runs, video_url=URL, min_len=0, out_file=f"runs/all/video-id-{URL[-10:]}-all.csv")
@@ -184,8 +193,17 @@ urls = [
 ]
 
 st = time.time()
-with ThreadPoolExecutor(max_workers=100) as video_processor:
-    for url in urls:
-        video_processor.submit(download_video_and_save_file, url)
+with ThreadPoolExecutor(max_workers=8) as video_processor:
+    future_to_url = {
+        video_processor.submit(download_video_and_save_file, url): url
+        for url in urls
+    }
 
-print(f"Total time to process: {time.strftime('%H:%M:%S', time.gmtime(time.time()-st))}")
+    for future in as_completed(future_to_url):
+        url = future_to_url[future]
+        try:
+            future.result()  # Re-raises any exception thrown inside process_vod(url)
+        except Exception as exc:
+            print(f"[ERROR] Failed processing {url}: {exc}")
+
+print(f"Total time to process: {fmt_time((time.time()-st))}")
