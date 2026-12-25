@@ -29,7 +29,8 @@ def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
         #     "jump_link",
         #     "video_start",
         #     "video_end",
-        #     "rta_length",
+        #     "stream length",
+        #.    "rta length"
         #     "dragon_death",
         #     "outer_end_exit",
         #     "midgame",
@@ -48,6 +49,7 @@ def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
                 fmt_time(start_s),
                 fmt_time(end_s),
                 fmt_time(r["length"]),
+                fmt_time(r["final igt"]),
                 "",
                 "",
                 "",
@@ -77,8 +79,6 @@ def download_video_and_save_file(URL):
     print(f"Native resolution detected: {WIDTH}x{HEIGHT}")
     ffmpeg_cmd = [
         "ffmpeg",
-        "-ss", "0:00",
-        "-to", "2:00",
         "-i", stream_url,
         "-vf", "fps=3",
         "-an",
@@ -102,6 +102,7 @@ def download_video_and_save_file(URL):
     st = time.time()
     try:
         stream_time=0
+        last_seen_frame = 0
         while True:
             raw_frame = p_ff.stdout.read(FRAME_SIZE)
             if len(raw_frame) != FRAME_SIZE:
@@ -117,14 +118,16 @@ def download_video_and_save_file(URL):
                     start_time=stream_time
                     diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
                     is_aa = bool(np.dot(diff, diff) < 80**2)
-                elif last_frame > in_game_time+1:
-                    print(f"Run detected. Start time: {fmt_time(start_time)}, End time: {fmt_time(stream_time)}, Length: {fmt_time(stream_time-start_time)}, Is AA: {is_aa}")
-                    runs.append({"start time":start_time, "end time": stream_time, "length":stream_time-start_time, "is_aa":is_aa})
+                elif last_frame > in_game_time+1 or stream_time-last_seen_frame >= 10 and last_seen_frame-start_time<=5:
+                    print(f"Run detected. Start time: {fmt_time(start_time)}, End time: {fmt_time(last_seen_frame)}, Length: {fmt_time(stream_time-start_time)}, Is AA: {is_aa}")
+                    runs.append({"start time":start_time, "end time": last_seen_frame, "length":last_seen_frame-start_time,"final igt":last_frame, "is_aa":is_aa})
                     diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
                     is_aa = bool(np.dot(diff, diff) < 80**2)
                     start_time=stream_time
                 last_frame = in_game_time
-        runs.append({"start time":start_time, "end time": stream_time, "length":stream_time-start_time, "is_aa":is_aa})
+                last_seen_frame=stream_time
+        if (last_frame is not None):
+            runs.append({"start time":start_time, "end time": last_seen_frame, "length":last_seen_frame-start_time,"final igt":last_frame, "is_aa":is_aa})
     finally:
         if p_ff.stdout is not None:
             p_ff.stdout.close()
@@ -196,7 +199,7 @@ st = time.time()
 with ThreadPoolExecutor(max_workers=8) as video_processor:
     future_to_url = {
         video_processor.submit(download_video_and_save_file, url): url
-        for url in urls
+        for url in urls[:1]
     }
 
     for future in as_completed(future_to_url):

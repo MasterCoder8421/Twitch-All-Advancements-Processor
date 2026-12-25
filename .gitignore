@@ -4,3 +4,6 @@ runs/all/*
 runs/potential/*
 log.txt
 .DS_Store
+frame.png
+merged_all.csv
+merged_potential.csv

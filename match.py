@@ -9,15 +9,16 @@ FONT_RGB = np.array([30, 255, 109], dtype=np.float32)
 MAX_DIST = 120.0
 MIN_COLOR = 15.0
 MIN_SCORE = 0.5
-timer_x, timer_y = 33, 705
+timer_x, timer_y = 33, 605
 
 letter_bounds = [
-    (0, 21),
-    (22, 43),
-    (50, 71),
-    (71, 92),
-    (99, 120),
-    (121, 142),
+    (100, 121),
+    (122, 143),
+    (150, 171),
+    (171, 192),
+    (199, 220),
+    (221, 242),
+    (72, 93),
 ]
 
 def prep(img):
@@ -75,14 +76,12 @@ def get_time(full_img, tpls):
     second2 = classify(nums[3], tpls)
     hundreth1 = classify(nums[4], tpls)
     hundreth2 = classify(nums[5], tpls)
-    # cv2.imshow("hello",nums[1])
-    # cv2.imshow("hello",nums[2])
-    # cv2.imshow("hello",nums[3])
-    # cv2.imshow("hello",nums[4])
-    # cv2.imshow("hello",nums[5])
-    # cv2.waitKey(0)
+    hour = classify(nums[6], tpls)
     try:
-        return (int(minute1)*10+int(minute2))*60 + int(second1)*10+int(second2) + (int(hundreth1)*10+int(hundreth2))/100
+        try:
+            return (int(hour)*60+int(minute1)*10+int(minute2))*60 + int(second1)*10+int(second2) + (int(hundreth1)*10+int(hundreth2))/100
+        except Exception as e:
+            return (int(minute1)*10+int(minute2))*60 + int(second1)*10+int(second2) + (int(hundreth1)*10+int(hundreth2))/100
     except Exception as e:
         return None
 
