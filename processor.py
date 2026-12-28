@@ -4,6 +4,7 @@ import cv2
 from match import get_time,load_templates
 import time
 from concurrent.futures import ThreadPoolExecutor,as_completed
+import os
 
 import csv
 import datetime
@@ -63,84 +64,122 @@ def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
 
 
 def download_video_and_save_file(URL):
-
     print(f"Processing twitch vod: {URL}")
     probe_cmd = [
         "yt-dlp",
         "-f", "best[height<=480]",
-        "--print", "%(width)s %(height)s %(url)s",
+        "--print", "%(width)s %(height)s %(duration)s %(url)s",
         "--no-warnings",
         URL,
     ]
-    width_s, height_s, stream_url = subprocess.check_output(probe_cmd, text=True).strip().split()
+    width_s, height_s, duration_s, stream_url = subprocess.check_output(probe_cmd, text=True).strip().split()
     WIDTH, HEIGHT = int(width_s), int(height_s)
+    vod_length = float(duration_s)
     FRAME_SIZE = WIDTH * HEIGHT * 3
+    FPS = 3
 
     print(f"Native resolution detected: {WIDTH}x{HEIGHT}")
     ffmpeg_cmd = [
         "ffmpeg",
+        "-nostdin",
         "-i", stream_url,
-        "-vf", "fps=3",
+        "-vf", f"fps={FPS}",
         "-an",
         "-f", "rawvideo",
         "-pix_fmt", "bgr24",
-        "-loglevel", "quiet",
+        "-loglevel", "error",
         "pipe:1",
     ]
-    p_ff = subprocess.Popen(ffmpeg_cmd, stdout=subprocess.PIPE, bufsize=FRAME_SIZE * 4)
 
-
-
-    frames = 0
     tpls = load_templates()
-
-
-    last_frame = None
-    start_time = 0
+    frames = 0
     runs = []
-    is_aa = False
+
+    run_start = None
+    start_time = 0
+    last_seen_frame = 0
+    last_frame = 0
+    pending = []
+    aa_votes = []
+
+    def save_run():
+        runs.append({
+            "start time": start_time,
+            "end time": last_seen_frame,
+            "length": last_seen_frame - start_time,
+            "final igt": last_frame,
+            "is_aa": sum(aa_votes) > len(aa_votes) / 2,
+            "run_start": run_start,
+            "votes": aa_votes,
+        })
+
     st = time.time()
+    p_ff = subprocess.Popen(ffmpeg_cmd, stdout=subprocess.PIPE, bufsize=FRAME_SIZE * 4)
     try:
-        stream_time=0
-        last_seen_frame = 0
         while True:
             raw_frame = p_ff.stdout.read(FRAME_SIZE)
             if len(raw_frame) != FRAME_SIZE:
                 break
-            frames+=1
+            frames += 1
+            stream_time = frames / FPS
 
             frame = np.frombuffer(raw_frame, dtype=np.uint8).reshape((HEIGHT, WIDTH, 3))
-            
-            stream_time = frames/3
             in_game_time = get_time(frame, tpls)
-            if (in_game_time is not None):
-                if (last_frame is None):
-                    start_time=stream_time
-                    diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
-                    is_aa = bool(np.dot(diff, diff) < 80**2)
-                elif last_frame > in_game_time+1 or stream_time-last_seen_frame >= 10 and last_seen_frame-start_time<=5:
-                    print(f"Run detected. Start time: {fmt_time(start_time)}, End time: {fmt_time(last_seen_frame)}, Length: {fmt_time(stream_time-start_time)}, Is AA: {is_aa}")
-                    runs.append({"start time":start_time, "end time": last_seen_frame, "length":last_seen_frame-start_time,"final igt":last_frame, "is_aa":is_aa})
-                    diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
-                    is_aa = bool(np.dot(diff, diff) < 80**2)
-                    start_time=stream_time
+            if in_game_time is None:
+                continue
+
+            implied = stream_time - in_game_time
+
+            if run_start is not None and abs(implied - run_start) <= 2:
                 last_frame = in_game_time
-                last_seen_frame=stream_time
-        if (last_frame is not None):
-            runs.append({"start time":start_time, "end time": last_seen_frame, "length":last_seen_frame-start_time,"final igt":last_frame, "is_aa":is_aa})
+                last_seen_frame = stream_time
+                pending = []
+                diff = frame[91, 19].astype(np.float32) - np.array([42.71, 183.29, 210.43])
+                aa_votes.append(bool(np.dot(diff, diff) < 80**2))
+                continue
+
+            pending = [p for p in pending if abs(p[0] - implied) <= 2]
+            pending.append((implied, stream_time))
+            if len(pending) < 8 or stream_time - pending[0][1] < 4:
+                continue
+
+            if runs and abs(implied - runs[-1]["run_start"]) <= 2:
+                old = runs.pop()
+                start_time, aa_votes = old["start time"], old["votes"]
+            elif run_start is None or implied > last_seen_frame - 5:
+                if run_start is not None:
+                    save_run()
+                start_time, aa_votes = pending[0][1], []
+            elif not (implied > run_start and in_game_time >= last_frame):
+                continue
+
+            run_start = implied
+            last_frame = in_game_time
+            last_seen_frame = stream_time
+            pending = []
+
+        if run_start is not None:
+            save_run()
     finally:
-        if p_ff.stdout is not None:
-            p_ff.stdout.close()
+        p_ff.stdout.close()
         p_ff.terminate()
         try:
             p_ff.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p_ff.kill()
             p_ff.wait()
-    print("Time to process stream: "+str(fmt_time((time.time()-st))))
-    print("Number of runs: "+str(len(runs)))
+
+    processed = frames / FPS
+    if processed < vod_length - 60:
+        raise RuntimeError(f"only got {fmt_time(processed)} of {fmt_time(vod_length)}, nothing exported")
+
+    for r in runs:
+        print(f"Run: {fmt_time(r['start time'])} - {fmt_time(r['end time'])}, RTA: {fmt_time(r['final igt'])}, Is AA: {r['is_aa']}")
+    print(f"Time to process stream: {fmt_time(time.time() - st)}")
+    print(f"Number of runs: {len(runs)}")
     export_for_sheets(runs, video_url=URL, out_file=f"runs/potential/video-id-{URL[-10:]}-potential.csv")
     export_for_sheets(runs, video_url=URL, min_len=0, out_file=f"runs/all/video-id-{URL[-10:]}-all.csv")
+
 
 urls = [
     "https://www.twitch.tv/videos/2966051748",
@@ -195,11 +234,14 @@ urls = [
     "https://www.twitch.tv/videos/2909702113",
 ]
 
+os.makedirs("runs/potential", exist_ok=True)
+os.makedirs("runs/all", exist_ok=True)
+
 st = time.time()
 with ThreadPoolExecutor(max_workers=8) as video_processor:
     future_to_url = {
         video_processor.submit(download_video_and_save_file, url): url
-        for url in urls[:1]
+        for url in urls
     }
 
     for future in as_completed(future_to_url):

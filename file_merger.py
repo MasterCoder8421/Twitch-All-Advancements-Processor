@@ -7,7 +7,7 @@ output_file = 'merged_all.csv'
 def merge_directory(directory_path, output_file):
     with open(output_file, 'w', newline='') as outfile:
         writer = csv.writer(outfile)
-        for filename in os.listdir(directory_path):
+        for filename in sorted(os.listdir(directory_path), reverse=True):
             with open(os.path.join(directory_path, filename), 'r') as infile:
                 reader = csv.reader(infile)
                 for row in reader:
