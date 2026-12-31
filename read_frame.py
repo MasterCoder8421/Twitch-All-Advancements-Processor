@@ -1,44 +1,18 @@
 import subprocess
 import numpy as np
-import cv2
-from match import get_time,load_templates
 import time
-from concurrent.futures import ThreadPoolExecutor,as_completed
 import os
 
 import csv
 import datetime
 
 
-def fmt_time(sec):
-  return str(datetime.timedelta(seconds=int(sec)))
-
-def format_yt_timestamp(seconds):
-    seconds = max(0, int(seconds))
-    hours = seconds // 3600
-    minutes = (seconds % 3600) // 60
-    secs = seconds % 60
-    return f"{hours:02d}h{minutes:02d}m{secs:02d}s"
 
 def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
     candidates = [r for r in runs if r["length"] >= min_len]
 
     with open(out_file, "w", newline="") as f:
         writer = csv.writer(f)
-        # writer.writerow([
-        #     "run_id",
-        #     "jump_link",
-        #     "video_start",
-        #     "video_end",
-        #     "stream length",
-        #.    "rta length"
-        #     "dragon_death",
-        #     "outer_end_exit",
-        #     "midgame",
-        #     "endgame",
-        #     "status",
-        #     "is aa",
-        # ])
 
         for i, r in enumerate(candidates, 1):
             start_s = int(r["start time"])
@@ -60,8 +34,6 @@ def export_for_sheets(runs, video_url, min_len=600, out_file="to_review.csv"):
             ])
 
     print(f"Exported {len(candidates)} candidate runs to {out_file}")
-
-
 
 def download_video_and_save_file(URL):
     print(f"Processing twitch vod: {URL}")
