@@ -99,7 +99,7 @@ st = time.time()
 with ThreadPoolExecutor(max_workers=8) as video_processor:
     future_to_url = {
         video_processor.submit(process_twitch, url): url
-        for url in twitch_urls[1:]
+        for url in twitch_urls
     }
     for future in as_completed(future_to_url):
         url = future_to_url[future]
@@ -111,7 +111,7 @@ with ThreadPoolExecutor(max_workers=8) as video_processor:
 with ThreadPoolExecutor(max_workers=1) as video_processor:
     future_to_url = {
         video_processor.submit(process_youtube, url): url
-        for url in youtube_urls[:0]
+        for url in youtube_urls
     }
     for future in as_completed(future_to_url):
         url = future_to_url[future]
